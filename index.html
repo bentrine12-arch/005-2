@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>03-02 顏色追蹤</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet" />
+    <style>body { font-family: Inter, sans-serif; }</style>
+  </head>
+  <body class="min-h-screen bg-slate-950 p-6 text-slate-100">
+    <a class="text-cyan-400 hover:text-lime-400" href="index.html">← 返回課程表</a>
+    <div class="mx-auto mt-6 max-w-3xl">
+      <h1 class="mb-2 text-xl font-semibold">練習 03-02｜顏色音效控制</h1>
+      <p class="mb-4 text-sm text-slate-400">
+        請先按「開啟攝影機」。再依序按「選取紅色目標色 / 選取黃色目標色」，在畫面上點擊取色。
+        偵測到紅色時切換音樂開關；偵測到黃色時依黃色高度（位置越上越大）同步調整音量與高度。
+      </p>
+
+      <button
+        id="start"
+        class="mb-4 rounded-xl border border-cyan-400/50 bg-cyan-500/10 px-4 py-2 text-sm text-cyan-200"
+      >
+        開啟攝影機
+      </button>
+
+      <div class="mb-4 flex flex-wrap gap-2">
+        <button
+          id="pick-red"
+          type="button"
+          class="rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-3 py-2 text-sm text-cyan-200"
+        >
+          選取紅色目標色
+        </button>
+        <button
+          id="pick-yellow"
+          type="button"
+          class="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200"
+        >
+          選取黃色目標色
+        </button>
+      </div>
+
+      <div class="mb-4 flex flex-wrap items-center gap-3">
+        <label class="text-sm text-slate-300">
+          容許距離（RGB 歐幾里得）
+          <span id="tol-label" class="ml-2 font-mono text-cyan-200">60</span>
+        </label>
+        <input id="tol" type="range" min="10" max="200" value="60" class="w-56 accent-cyan-400" />
+        <div class="text-xs text-slate-500">
+          選取模式：<span id="pick-mode" class="font-mono text-cyan-300">—</span>
+        </div>
+      </div>
+
+      <div class="relative inline-block">
+        <video id="video" class="hidden" playsinline muted></video>
+        <canvas id="canvas" class="max-h-[70vh] cursor-default rounded-lg border border-cyan-500/30 bg-black"></canvas>
+      </div>
+
+      <div class="mt-4 grid gap-4 md:grid-cols-2">
+        <div
+          class="rounded-lg border border-slate-700 bg-slate-900/80 p-3 text-sm text-slate-200"
+        >
+          <div class="font-medium text-slate-100">偵測結果</div>
+          <div class="mt-2 font-mono text-xs text-slate-300">
+            紅色：<span id="red-state" class="text-rose-300">未取色</span>
+            <span id="red-rgb" class="text-slate-400">—</span>
+          </div>
+          <div class="mt-1 font-mono text-xs text-slate-300">
+            黃色：<span id="yellow-state" class="text-amber-300">未取色</span>
+            <span id="yellow-rgb" class="text-slate-400">—</span>
+          </div>
+          <div class="mt-2 text-xs text-slate-500">
+            黄色位置：x=<span id="yellow-x" class="font-mono text-cyan-200">—</span> y=
+            <span id="yellow-y" class="font-mono text-cyan-200">—</span>
+          </div>
+        </div>
+
+        <div class="rounded-lg border border-slate-700 bg-slate-900/80 p-3">
+          <div class="flex items-center justify-between gap-3">
+            <div class="font-medium text-slate-100">音樂 / 高度</div>
+            <div class="font-mono text-xs text-slate-400">
+              音樂：<span id="music-state" class="text-lime-300">關閉</span>
+            </div>
+          </div>
+
+          <div class="mt-3">
+            <div class="text-xs text-slate-500">
+              音檔：<span id="music-file-name" class="font-mono text-cyan-200">music.mp3</span>
+            </div>
+          </div>
+
+          <div class="mt-3 flex items-end gap-4">
+            <div class="h-44 w-10 rounded-xl border border-slate-700 bg-slate-950/40 overflow-hidden">
+              <div
+                id="height-bar"
+                class="w-full bg-gradient-to-t from-cyan-400/80 to-lime-400/80"
+                style="height:0%"
+              ></div>
+            </div>
+            <div class="flex-1">
+              <div class="text-xs text-slate-500">高度與音量成正比</div>
+              <div class="mt-1 font-mono text-sm text-slate-200">
+                目前：<span id="height-pct" class="text-cyan-200">0%</span>
+                <span class="text-slate-500">（音量：</span
+                ><span id="volume" class="text-amber-200">0.00</span><span class="text-slate-500">）</span>
+              </div>
+              <div class="mt-2 text-xs text-slate-500">
+                規則：紅色存在才會發聲；黃色位置映射音量與高度。
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      const video = document.getElementById("video");
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const tol = document.getElementById("tol");
+      const tolLabel = document.getElementById("tol-label");
+      const pickModeEl = document.getElementById("pick-mode");
+      const pickRedBtn = document.getElementById("pick-red");
+      const pickYellowBtn = document.getElementById("pick-yellow");
+      const redStateEl = document.getElementById("red-state");
+      const yellowStateEl = document.getElementById("yellow-state");
+      const redRgbEl = document.getElementById("red-rgb");
+      const yellowRgbEl = document.getElementById("yellow-rgb");
+      const yellowXEl = document.getElementById("yellow-x");
+      const yellowYEl = document.getElementById("yellow-y");
+      const musicStateEl = document.getElementById("music-state");
+      const musicFileNameEl = document.getElementById("music-file-name");
+      const heightBarEl = document.getElementById("height-bar");
+      const heightPctEl = document.getElementById("height-pct");
+      const volumeEl = document.getElementById("volume");
+
+      function clamp01(x) {
+        return Math.max(0, Math.min(1, x));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      // ====== 顏色取樣（可由滑鼠點擊動態調整目標色）======
+      let selectMode = null; // "red" | "yellow" | null
+      const TARGET_RED = { r: 255, g: 0, b: 0 };
+      const TARGET_YELLOW = { r: 255, g: 255, b: 0 };
+      let redReady = false;
+      let yellowReady = false;
+
+      function setPickMode(mode) {
+        selectMode = mode;
+        pickModeEl.textContent = mode ? (mode === "red" ? "RED" : "YELLOW") : "—";
+        canvas.style.cursor = mode ? "crosshair" : "default";
+      }
+
+      pickRedBtn.addEventListener("click", () => setPickMode("red"));
+      pickYellowBtn.addEventListener("click", () => setPickMode("yellow"));
+
+      // ====== 播放固定音檔：music.mp3（紅色 toggle、黃色控音量）======
+      // 注意：這裡使用 file URL，適合你「直接用瀏覽器開檔案」(file://) 的情境。
+      // 若你是用 http://localhost/... 方式開網頁，file:// 可能會被瀏覽器安全政策擋住。
+      const MUSIC_CANDIDATES = [
+        "file:///C:/Users/陳人禎/Downloads/webcam/webcam/music.mp3",
+        "./music.mp3",
+        "../music.mp3",
+        "./assets/music.mp3",
+      ];
+      let musicSrcIdx = 0;
+      let audioEl = new Audio();
+      audioEl.loop = true;
+      audioEl.preload = "auto";
+      audioEl.volume = 0;
+      audioEl.muted = true;
+
+      let musicEnabled = false; // 紅色偵測瞬間切換開/關
+      let prevRedFound = false; // 用來做「上升邊緣」toggle
+      const MAX_VOLUME = 1;
+      let currentVolume = 0;
+      let lastPct = 0; // 黃色沒偵測到時，沿用最後一次高度(並以它更新音量)
+
+      // 音檔載入狀態（用於除錯路徑）
+      function applyMusicSrc(idx) {
+        const src = MUSIC_CANDIDATES[idx];
+        musicFileNameEl.textContent = "音檔：" + src + "（載入中…）";
+        audioEl.src = src;
+        try {
+          audioEl.load();
+        } catch {
+          // ignore
+        }
+      }
+      applyMusicSrc(musicSrcIdx);
+      audioEl.addEventListener(
+        "canplaythrough",
+        () => {
+          musicFileNameEl.textContent =
+            "音檔：" +
+            (MUSIC_CANDIDATES[musicSrcIdx] ? MUSIC_CANDIDATES[musicSrcIdx] + "（已載入）" : "（已載入）");
+        },
+        { once: true }
+      );
+      audioEl.addEventListener("error", () => {
+        if (musicSrcIdx < MUSIC_CANDIDATES.length - 1) {
+          musicSrcIdx++;
+          applyMusicSrc(musicSrcIdx);
+          return;
+        }
+        musicFileNameEl.textContent =
+          "音檔載入失敗（Live Server 下請把 music.mp3 放在：與此 HTML 同資料夾的 ./music.mp3 或 ./assets/music.mp3）。最後嘗試 src：";
+        musicFileNameEl.textContent += MUSIC_CANDIDATES[musicSrcIdx] || "";
+        console.error("Music load error, src=", audioEl.src);
+      });
+
+      function updateMusicUI() {
+        musicStateEl.textContent = musicEnabled ? "開啟" : "關閉";
+        musicStateEl.className = musicEnabled ? "text-lime-300" : "text-rose-300";
+      }
+
+      function toggleMusic() {
+        musicEnabled = !musicEnabled;
+        updateMusicUI();
+        if (musicEnabled) {
+          // 若瀏覽器剛開始禁止自動播放，這裡再嘗試啟動（搭配後續 volume/ mute 控制）
+          audioEl.muted = false;
+          try {
+            const p = audioEl.play();
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      // ====== 顏色偵測：找出符合像素的質心（用來取得黃色位置）======
+      // 使用縮小的 processing canvas，提高效能
+      const procCanvas = document.createElement("canvas");
+      const procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
+
+      function ensureProcCanvas() {
+        if (!video.videoWidth) return;
+        // 將處理縮到固定寬度，讓 getImageData 不會太慢
+        const maxW = 320;
+        const scale = Math.min(1, maxW / video.videoWidth);
+        const w = Math.max(1, Math.round(video.videoWidth * scale));
+        const h = Math.max(1, Math.round(video.videoHeight * scale));
+        if (procCanvas.width !== w || procCanvas.height !== h) {
+          procCanvas.width = w;
+          procCanvas.height = h;
+        }
+      }
+
+      function detectCentroidForTarget(target, distMax) {
+        const w = procCanvas.width;
+        const h = procCanvas.height;
+        if (!w || !h) return { found: false, cx: 0, cy: 0, count: 0 };
+
+        // 每次只讀一次完整像素資料，再用步階抽樣降低運算量
+        const img = procCtx.getImageData(0, 0, w, h);
+        const d = img.data;
+
+        // 抽樣步階：越大越快，但定位會粗一些
+        const step = Math.max(2, Math.floor(Math.min(w, h) / 140));
+        const distMaxSq = distMax * distMax;
+
+        let count = 0;
+        let sumX = 0;
+        let sumY = 0;
+
+        for (let y = 0; y < h; y += step) {
+          for (let x = 0; x < w; x += step) {
+            const idx = (y * w + x) * 4;
+            const pr = d[idx];
+            const pg = d[idx + 1];
+            const pb = d[idx + 2];
+            const dr = pr - target.r;
+            const dg = pg - target.g;
+            const db = pb - target.b;
+            const distSq = dr * dr + dg * dg + db * db;
+            if (distSq <= distMaxSq) {
+              count++;
+              sumX += x;
+              sumY += y;
+            }
+          }
+        }
+
+        if (count < 30) return { found: false, cx: 0, cy: 0, count };
+        return { found: true, cx: sumX / count, cy: sumY / count, count };
+      }
+
+      // ====== 取色：根據滑鼠點擊座標抓取附近像素平均======
+      function getAverageRgbAtCanvasPoint(x, y, sampleRadius = 2) {
+        const w = canvas.width;
+        const h = canvas.height;
+        const r = Math.max(1, sampleRadius);
+        const sx = Math.max(0, x - r);
+        const sy = Math.max(0, y - r);
+        const sw = Math.min(w - sx, r * 2 + 1);
+        const sh = Math.min(h - sy, r * 2 + 1);
+        const img = ctx.getImageData(sx, sy, sw, sh);
+        const d = img.data;
+        let sr = 0,
+          sg = 0,
+          sb = 0;
+        const n = sw * sh;
+        for (let i = 0; i < d.length; i += 4) {
+          sr += d[i];
+          sg += d[i + 1];
+          sb += d[i + 2];
+        }
+        return { r: sr / n, g: sg / n, b: sb / n };
+      }
+
+      canvas.addEventListener("click", (e) => {
+        if (!video.videoWidth || !selectMode) return;
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        const x = Math.floor((e.clientX - rect.left) * scaleX);
+        const y = Math.floor((e.clientY - rect.top) * scaleY);
+
+        const rgb = getAverageRgbAtCanvasPoint(x, y, 2);
+        if (selectMode === "red") {
+          TARGET_RED.r = rgb.r;
+          TARGET_RED.g = rgb.g;
+          TARGET_RED.b = rgb.b;
+          redReady = true;
+          redStateEl.textContent = "已取色";
+          redRgbEl.textContent = `RGB=(${rgb.r.toFixed(0)}, ${rgb.g.toFixed(0)}, ${rgb.b.toFixed(0)})`;
+        } else {
+          TARGET_YELLOW.r = rgb.r;
+          TARGET_YELLOW.g = rgb.g;
+          TARGET_YELLOW.b = rgb.b;
+          yellowReady = true;
+          yellowStateEl.textContent = "已取色";
+          yellowRgbEl.textContent = `RGB=(${rgb.r.toFixed(0)}, ${rgb.g.toFixed(0)}, ${rgb.b.toFixed(0)})`;
+        }
+
+        // 取完色後停在同一模式，方便多點補償（你也可以改成自動關閉模式）
+      });
+
+      // ====== 主迴圈：保持影像動態 + 連續偵測 + 更新音效======
+      function loop() {
+        if (!video.videoWidth) {
+          requestAnimationFrame(loop);
+          return;
+        }
+
+        // 顯示層（動態畫面）
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        // processing 層（加速偵測）
+        ensureProcCanvas();
+        procCtx.drawImage(video, 0, 0, procCanvas.width, procCanvas.height);
+
+        const distMax = parseInt(tol.value, 10);
+        tolLabel.textContent = distMax.toString();
+
+        let red = { found: false, cx: 0, cy: 0, count: 0 };
+        let yellow = { found: false, cx: 0, cy: 0, count: 0 };
+        let redFound = false;
+        let yellowFound = false;
+        let pct = 0;
+        let yellowCxDisp = 0;
+        let yellowCyDisp = 0;
+
+        if (redReady) {
+          red = detectCentroidForTarget(TARGET_RED, distMax);
+          redFound = red.found;
+        }
+
+        if (yellowReady) {
+          yellow = detectCentroidForTarget(TARGET_YELLOW, distMax);
+          yellowFound = yellow.found;
+          if (yellowFound) {
+            yellowCxDisp = (yellow.cx / procCanvas.width) * canvas.width;
+            yellowCyDisp = (yellow.cy / procCanvas.height) * canvas.height;
+            pct = clamp01(1 - yellowCyDisp / canvas.height);
+            // 顯示黃色位置
+            yellowXEl.textContent = yellowCxDisp.toFixed(0);
+            yellowYEl.textContent = yellowCyDisp.toFixed(0);
+          } else {
+            yellowXEl.textContent = "—";
+            yellowYEl.textContent = "—";
+            pct = 0;
+          }
+        } else {
+          yellowXEl.textContent = "—";
+          yellowYEl.textContent = "—";
+        }
+
+        // 更新偵測顯示
+        if (redReady) {
+          redStateEl.textContent = redFound ? "偵測到紅色" : "未偵測紅色";
+        }
+        if (yellowReady) {
+          yellowStateEl.textContent = yellowFound ? "偵測到黃色" : "未偵測黃色";
+        }
+
+        // 在畫面上疊 marker（只在已準備取色時顯示）
+        ctx.save();
+        ctx.lineWidth = 3;
+        if (redReady && redFound) {
+          const cxDisp = (red.cx / procCanvas.width) * canvas.width;
+          const cyDisp = (red.cy / procCanvas.height) * canvas.height;
+          ctx.strokeStyle = "rgba(244, 63, 94, 0.95)"; // rose-500
+          ctx.beginPath();
+          ctx.arc(cxDisp, cyDisp, 12, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (yellowReady && yellowFound) {
+          const cxDisp = (yellow.cx / procCanvas.width) * canvas.width;
+          const cyDisp = (yellow.cy / procCanvas.height) * canvas.height;
+          ctx.strokeStyle = "rgba(251, 191, 36, 0.95)"; // amber-400
+          ctx.beginPath();
+          ctx.arc(cxDisp, cyDisp, 12, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 音樂：紅色「偵測瞬間」才 toggle（上升邊緣：false -> true）
+        if (!redReady) {
+          prevRedFound = false;
+        } else {
+          const risingEdge = redFound && !prevRedFound;
+          if (risingEdge) toggleMusic();
+          prevRedFound = redFound;
+        }
+
+        // 音量/高度：紅色開啟後播放；黃色位置用於調整，黃色消失則沿用最後一次的位置比例
+        if (musicEnabled && yellowReady && yellowFound) lastPct = pct;
+        const targetVolume = musicEnabled ? lastPct * MAX_VOLUME : 0;
+
+        // 平滑，避免音量抖動
+        currentVolume = lerp(currentVolume, targetVolume, 0.18);
+        audioEl.volume = currentVolume;
+        audioEl.muted = currentVolume <= 0.0001;
+
+        // 更新高度/音量 UI
+        const heightPct = musicEnabled ? lastPct : 0;
+        heightPctEl.textContent = Math.round(heightPct * 100) + "%";
+        const h = heightPct * 100; // 百分比給 CSS
+        heightBarEl.style.height = h + "%";
+        volumeEl.textContent = (currentVolume || 0).toFixed(2);
+
+        requestAnimationFrame(loop);
+      }
+
+      document.getElementById("start").addEventListener("click", async () => {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user" },
+        });
+        video.srcObject = stream;
+        await video.play();
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        // 影像開始後先把音量靜音；等紅色偵測瞬間 toggle 再開始
+        audioEl.muted = true;
+        audioEl.volume = 0;
+        try {
+          audioEl.currentTime = 0;
+          const p = audioEl.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        } catch {
+          // ignore (可能因瀏覽器限制或音檔路徑問題)
+        }
+
+        setPickMode(null);
+        redStateEl.textContent = redReady ? "已取色" : "未取色";
+        yellowStateEl.textContent = yellowReady ? "已取色" : "未取色";
+        musicEnabled = false;
+        prevRedFound = false;
+        currentVolume = 0;
+        lastPct = 0;
+        musicStateEl.textContent = "關閉";
+        musicStateEl.className = "text-rose-300";
+        heightPctEl.textContent = "0%";
+        heightBarEl.style.height = "0%";
+        volumeEl.textContent = "0.00";
+        loop();
+      });
+    </script>
+  </body>
+</html>
